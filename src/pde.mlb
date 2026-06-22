@@ -1,0 +1,8 @@
+(* MLB for the sml-pde library: the vendored sml-matrix dense linear algebra
+ * plus the PDE solver sources.  The dependency .mlb is brought in WITHOUT a
+ * `local` wrapper so consumers (tests, examples) can name `Matrix` alongside
+ * `Pde`. *)
+$(SML_LIB)/basis/basis.mlb
+../lib/github.com/sjqtentacles/sml-matrix/sml-matrix.mlb
+pde.sig
+pde.sml

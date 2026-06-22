@@ -1,0 +1,6 @@
+(* Example/demo basis: the pde library plus the vendored sml-matrix. *)
+$(SML_LIB)/basis/basis.mlb
+
+../src/pde.mlb
+
+demo.sml

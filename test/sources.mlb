@@ -1,0 +1,12 @@
+(* Test executable basis: the pde library (with vendored sml-matrix) plus the
+   harness, helpers, and per-topic suites. *)
+$(SML_LIB)/basis/basis.mlb
+
+../src/pde.mlb
+
+harness.sml
+support.sml
+test_heat.sml
+test_wave.sml
+entry.sml
+main.sml
