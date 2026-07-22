@@ -1,5 +1,7 @@
 # sml-pde
 
+[![CI](https://github.com/sjqtentacles/sml-pde/actions/workflows/ci.yml/badge.svg)](https://github.com/sjqtentacles/sml-pde/actions/workflows/ci.yml)
+
 Finite-difference solvers for the **heat** (diffusion) and **wave** equations
 on regular 1-D and 2-D grids, in pure Standard ML, built on
 [`sml-matrix`](https://github.com/sjqtentacles/sml-matrix) for the implicit
