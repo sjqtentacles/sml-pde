@@ -12,7 +12,7 @@ no RNG, and **deterministic**, byte-identically under both
 
 ## Status
 
-- 19 assertions, green on MLton and Poly/ML.
+- 49 assertions, green on MLton and Poly/ML.
 - Basis-library + vendored `sml-matrix` only (Layout B), so the repo builds
   standalone. Real-arithmetic heavy => CI Variant B (Poly/ML 5.9.1 from source).
 - Vendors `sml-matrix` byte-identically under
@@ -75,6 +75,7 @@ val pic  = Pde.heatmap (Pde.heat2dExplicit { alpha = 0.2 } 100 grid)
 
 ```sml
 datatype bc = Dirichlet of real | Neumann of real
+exception Pde of string    (* bad field size, shape mismatch, steps < 0 *)
 
 type heat1d = { alpha : real, dx : real, left : bc, right : bc }
 val heat1dStep          : heat1d -> real array -> real array
@@ -93,7 +94,7 @@ val wave2dStep : { c2 : real } -> { prev : Matrix.t, cur : Matrix.t } -> Matrix.
 val wave2dRun  : { c2 : real } -> int -> { u0 : Matrix.t, u1 : Matrix.t } -> Matrix.t
 
 val integral1d : real -> real array -> real    (* dx * trapezoidal sum *)
-val maxAbs1d   : real array -> real
+val maxAbs1d   : real array -> real             (* NaN if any cell is NaN *)
 val maxAbs2d   : Matrix.t -> real
 val heatmap    : Matrix.t -> string
 ```
@@ -115,7 +116,10 @@ val heatmap    : Matrix.t -> string
   `C2 = (c dt / dx)^2`; stable iff `C2 <= 1` (1-D). `wave1dInit`/`wave2dInit`
   build the first time level from `u0` assuming zero initial velocity.
 - `heatmap` maps each cell to one of ten glyphs `" .:-=+*#%@"` by its value
-  relative to the field min/max; the picture is byte-stable across compilers.
+  relative to the min/max of the finite cells, and NaN or infinite cells to
+  `?`; the picture is byte-stable across compilers.
+- 1-D fields need at least 2 points, step counts must not be negative, and two
+  time levels must have the same size; otherwise `Pde` is raised.
 
 ## Build & test
 

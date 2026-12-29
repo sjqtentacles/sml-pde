@@ -102,6 +102,79 @@ struct
       val () = Harness.check "interior bump decays" (P.maxAbs2d decayed < maxBefore2d)
       val () = Harness.check "interior bump stays bounded"
                  (P.maxAbs2d decayed <= maxBefore2d + 1E~9)
+
+      (* ---- non-zero Neumann walls ---- *)
+      val () = Harness.section "heat1d: Neumann g is the outward gradient at both ends"
+      fun walls (gl, gr) : P.heat1d =
+        { alpha = 0.25, dx = 0.5, left = P.Neumann gl, right = P.Neumann gr }
+      val zero5 = Array.array (5, 0.0)
+      fun mirrored step =
+        maxDiff1d (step (walls (1.0, 0.0)) zero5,
+                   Array.tabulate (5, fn i =>
+                     Array.sub (step (walls (0.0, 1.0)) zero5, 4 - i)))
+      fun ftcs cfg u = P.heat1dStep cfg u
+      fun cn cfg u = P.heat1dCrankNicolson cfg 1 u
+      val () = checkApprox "FTCS left wall" (0.25, Array.sub (ftcs (walls (1.0, 1.0)) zero5, 0))
+      val () = checkApprox "FTCS walls mirror each other" (0.0, mirrored ftcs)
+      val () = checkApprox "Crank-Nicolson walls mirror each other" (0.0, mirrored cn)
+      (* heat content grows by alpha * dx^2 * (gl + gr) per step *)
+      fun gain step = P.integral1d 0.5 (step (walls (3.0, 1.0)) zero5)
+      val () = checkApprox "FTCS flux balance" (0.25, gain ftcs)
+      val () = checkApprox "Crank-Nicolson flux balance" (0.25, gain cn)
+
+      (* ---- non-finite fields ---- *)
+      val () = Harness.section "diagnostics: NaN and infinite cells"
+      val nan = Real.posInf - Real.posInf
+      val () = Harness.check "maxAbs1d reports NaN"
+                 (List.all (fn l => Real.isNan (P.maxAbs1d (Array.fromList l)))
+                    [[nan, 1.0], [1.0, nan], [1.0, nan, 2.0]])
+      val () = Harness.check "maxAbs2d reports NaN"
+                 (Real.isNan (P.maxAbs2d (M.fromRows [[1.0, nan], [2.0, 3.0]])))
+      val () = Harness.check "a run that overflowed is not small"
+                 (let val m = P.maxAbs1d (P.heat1dExplicit cfgUnstable 1294 checker)
+                  in Real.isNan m orelse m > 1E300 end)
+      val () = Harness.checkString "heatmap marks non-finite cells"
+                 (" ?@??", P.heatmap (M.fromRows [[0.0, nan, 1.0, Real.posInf, Real.negInf]]))
+      val () = Harness.checkString "heatmap with no finite cell"
+                 ("??", P.heatmap (M.fromRows [[nan, Real.posInf]]))
+      val () = Harness.checkString "heatmap of a span past the real range"
+                 (" @", P.heatmap (M.fromRows [[~1.5E308, 1.5E308]]))
+
+      (* ---- argument checks ---- *)
+      val () = Harness.section "bad sizes raise Pde"
+      fun bad name thunk =
+        Harness.check name ((ignore (thunk ()); false) handle P.Pde _ => true)
+      val one = Array.fromList [1.0]
+      val none = Array.fromList [] : real array
+      val two = Array.fromList [1.0, 2.0]
+      val three = Array.fromList [1.0, 2.0, 3.0]
+      val w = { c2 = 0.25 }
+      val () = bad "heat1dStep, 1 point" (fn () => P.heat1dStep cfgN one)
+      val () = bad "heat1dStep, 1 point, Dirichlet" (fn () => P.heat1dStep cfg one)
+      val () = bad "heat1dExplicit, empty" (fn () => P.heat1dExplicit cfg 0 none)
+      val () = bad "heat1dExplicit, steps < 0" (fn () => P.heat1dExplicit cfg ~1 three)
+      val () = bad "heat1dCrankNicolson, empty" (fn () => P.heat1dCrankNicolson cfg 1 none)
+      val () = bad "heat1dCrankNicolson, steps < 0" (fn () => P.heat1dCrankNicolson cfg ~1 three)
+      val () = bad "wave1dInit, empty" (fn () => P.wave1dInit w none)
+      val () = bad "wave1dStep, prev shorter" (fn () => P.wave1dStep w { prev = two, cur = three })
+      val () = bad "wave1dStep, prev longer" (fn () => P.wave1dStep w { prev = three, cur = two })
+      val () = bad "wave1dRun, lengths differ" (fn () => P.wave1dRun w 0 { u0 = two, u1 = three })
+      val () = bad "wave1dRun, steps < 0" (fn () => P.wave1dRun w ~1 { u0 = two, u1 = two })
+      fun badM name thunk =
+        Harness.check name ((ignore (thunk () : M.t); false)
+                            handle P.Pde _ => true | _ => false)
+      val m33 = M.zeros (3, 3)
+      val m34 = M.zeros (3, 4)
+      val () = badM "wave2dStep, shapes differ" (fn () => P.wave2dStep w { prev = m34, cur = m33 })
+      val () = badM "wave2dRun, shapes differ" (fn () => P.wave2dRun w 1 { u0 = m33, u1 = m34 })
+      val () = badM "wave2dRun, steps < 0" (fn () => P.wave2dRun w ~1 { u0 = m33, u1 = m33 })
+      val () = badM "heat2dExplicit, steps < 0" (fn () => P.heat2dExplicit { alpha = 0.2 } ~1 m33)
+      val () = Harness.check "integral1d, empty"
+                 ((ignore (P.integral1d 0.1 none); false) handle P.Pde _ => true)
+      val () = checkApprox "integral1d, 1 point" (0.0, P.integral1d 0.1 (Array.fromList [5.0]))
+      val () = checkApprox "integral1d, 2 points" (0.15, P.integral1d 0.1 two)
+      val () = Harness.check "2 points are enough"
+                 (Array.length (P.heat1dCrankNicolson cfgN 1 (P.heat1dStep cfgN two)) = 2)
     in
       ()
     end

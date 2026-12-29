@@ -12,7 +12,26 @@ struct
 
   datatype bc = Dirichlet of real | Neumann of real
 
+  exception Pde of string
+
   type heat1d = { alpha : real, dx : real, left : bc, right : bc }
+
+  (* ---------- argument checks ---------- *)
+
+  fun checkField name u =
+    if Array.length u >= 2 then ()
+    else raise Pde (name ^ ": a 1-D field needs at least 2 points")
+
+  fun checkSteps name steps =
+    if steps >= 0 then () else raise Pde (name ^ ": negative step count")
+
+  fun checkPair name (a, b) =
+    if Array.length a = Array.length b then checkField name a
+    else raise Pde (name ^ ": the two time levels differ in length")
+
+  fun checkPair2 name (a, b) =
+    if M.rows a = M.rows b andalso M.cols a = M.cols b then ()
+    else raise Pde (name ^ ": the two time levels differ in shape")
 
   fun lapArr (u, i) =
     Array.sub (u, i - 1) - 2.0 * Array.sub (u, i) + Array.sub (u, i + 1)
@@ -21,6 +40,7 @@ struct
 
   fun heat1dStep ({ alpha, dx, left, right } : heat1d) u =
     let
+      val () = checkField "heat1dStep" u
       val n = Array.length u
       val v = Array.array (n, 0.0)
       fun interior i =
@@ -33,7 +53,7 @@ struct
           Dirichlet a => Array.update (v, 0, a)
         | Neumann g =>
             let
-              val ghost = Array.sub (u, 1) - 2.0 * dx * g
+              val ghost = Array.sub (u, 1) + 2.0 * dx * g
               val lap = ghost - 2.0 * Array.sub (u, 0) + Array.sub (u, 1)
             in Array.update (v, 0, Array.sub (u, 0) + alpha * lap) end
       val () =
@@ -48,12 +68,18 @@ struct
 
   fun heat1dExplicit cfg steps u =
     let fun go (k, cur) = if k <= 0 then cur else go (k - 1, heat1dStep cfg cur)
-    in go (steps, u) end
+    in
+      checkSteps "heat1dExplicit" steps;
+      checkField "heat1dExplicit" u;
+      go (steps, u)
+    end
 
   (* ---------- 1-D heat: Crank-Nicolson (implicit) ---------- *)
 
   fun heat1dCrankNicolson ({ alpha, dx, left, right } : heat1d) steps u0 =
     let
+      val () = checkSteps "heat1dCrankNicolson" steps
+      val () = checkField "heat1dCrankNicolson" u0
       val n = Array.length u0
       val r = alpha / 2.0
       fun oneStep u =
@@ -70,7 +96,7 @@ struct
                  ; M.update (a, 0, 1, ~2.0 * r)
                  ; Array.update
                      (rhs, 0, (1.0 - 2.0 * r) * sub 0 + 2.0 * r * sub 1
-                              - 4.0 * r * dx * g) ))
+                              + 4.0 * r * dx * g) ))
           (* right boundary row *)
           val () =
             (case right of
@@ -126,12 +152,13 @@ struct
 
   fun heat2dExplicit cfg steps u =
     let fun go (k, cur) = if k <= 0 then cur else go (k - 1, heat2dStep cfg cur)
-    in go (steps, u) end
+    in checkSteps "heat2dExplicit" steps; go (steps, u) end
 
   (* ---------- 1-D wave: leapfrog, Dirichlet ends ---------- *)
 
   fun wave1dInit { c2 } u0 =
     let
+      val () = checkField "wave1dInit" u0
       val n = Array.length u0
       val v = Array.array (n, 0.0)
       val () = Array.update (v, 0, Array.sub (u0, 0))
@@ -145,6 +172,7 @@ struct
 
   fun wave1dStep { c2 } { prev, cur } =
     let
+      val () = checkPair "wave1dStep" (prev, cur)
       val n = Array.length cur
       val v = Array.array (n, 0.0)
       val () = Array.update (v, 0, Array.sub (cur, 0))
@@ -163,7 +191,11 @@ struct
     let fun go (k, prev, cur) =
           if k <= 0 then cur
           else go (k - 1, cur, wave1dStep cfg { prev = prev, cur = cur })
-    in go (steps, u0, u1) end
+    in
+      checkSteps "wave1dRun" steps;
+      checkPair "wave1dRun" (u0, u1);
+      go (steps, u0, u1)
+    end
 
   (* ---------- 2-D wave: leapfrog, Dirichlet edges ---------- *)
 
@@ -191,6 +223,7 @@ struct
 
   fun wave2dStep { c2 } { prev, cur } =
     let
+      val () = checkPair2 "wave2dStep" (prev, cur)
       val ny = M.rows cur
       val nx = M.cols cur
       val v = copyMat cur
@@ -212,7 +245,11 @@ struct
     let fun go (k, prev, cur) =
           if k <= 0 then cur
           else go (k - 1, cur, wave2dStep cfg { prev = prev, cur = cur })
-    in go (steps, u0, u1) end
+    in
+      checkSteps "wave2dRun" steps;
+      checkPair2 "wave2dRun" (u0, u1);
+      go (steps, u0, u1)
+    end
 
   (* ---------- diagnostics ---------- *)
 
@@ -223,9 +260,17 @@ struct
         if i >= n - 1 then s
         else go (i + 1, s + Array.sub (u, i))
       val interior = go (1, 0.0)
-    in dx * (0.5 * Array.sub (u, 0) + interior + 0.5 * Array.sub (u, n - 1)) end
+    in
+      if n = 0 then raise Pde "integral1d: empty field"
+      else if n = 1 then 0.0
+      else dx * (0.5 * Array.sub (u, 0) + interior + 0.5 * Array.sub (u, n - 1))
+    end
 
-  fun maxAbs1d u = Array.foldl (fn (x, m) => Real.max (Real.abs x, m)) 0.0 u
+  (* Real.max drops a NaN argument; a norm has to report it. *)
+  fun maxNan (x, m) =
+    if Real.isNan x then x else if Real.isNan m then m else Real.max (x, m)
+
+  fun maxAbs1d u = Array.foldl (fn (x, m) => maxNan (Real.abs x, m)) 0.0 u
 
   fun maxAbs2d m =
     let
@@ -234,7 +279,7 @@ struct
       fun go (i, j, acc) =
         if i >= ny then acc
         else if j >= nx then go (i + 1, 0, acc)
-        else go (i, j + 1, Real.max (Real.abs (M.sub (m, i, j)), acc))
+        else go (i, j + 1, maxNan (Real.abs (M.sub (m, i, j)), acc))
     in go (0, 0, 0.0) end
 
   (* ---------- ASCII heatmap ---------- *)
@@ -251,12 +296,19 @@ struct
         else if j >= nx then bounds (i + 1, 0, lo, hi)
         else
           let val x = M.sub (m, i, j)
-          in bounds (i, j + 1, Real.min (lo, x), Real.max (hi, x)) end
+          in
+            if Real.isFinite x
+            then bounds (i, j + 1, Real.min (lo, x), Real.max (hi, x))
+            else bounds (i, j + 1, lo, hi)
+          end
       val (lo, hi) = bounds (0, 0, Real.posInf, Real.negInf)
-      val span = hi - lo
+      (* halve everything if the span of finite values overflows *)
+      val s = if Real.isFinite (hi - lo) then 1.0 else 0.5
+      val span = s * hi - s * lo
       fun glyph x =
+        if not (Real.isFinite x) then #"?" else
         let
-          val t = if span <= 0.0 then 0.0 else (x - lo) / span
+          val t = if span <= 0.0 then 0.0 else (s * x - s * lo) / span
           val idx0 = Real.floor (t * real (nlev - 1) + 0.5)
           val idx = if idx0 < 0 then 0
                     else if idx0 >= nlev then nlev - 1 else idx0

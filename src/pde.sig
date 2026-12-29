@@ -26,6 +26,11 @@ signature PDE =
 sig
   datatype bc = Dirichlet of real | Neumann of real
 
+  (* Raised by the solvers for a 1-D field of fewer than 2 points, a negative
+     step count, or two time levels of different size, and by `integral1d` for
+     an empty field. *)
+  exception Pde of string
+
   (* ---------- 1-D heat ---------- *)
   type heat1d = { alpha : real, dx : real, left : bc, right : bc }
 
@@ -51,11 +56,13 @@ sig
 
   (* ---------- diagnostics ---------- *)
   val integral1d : real -> real array -> real   (* dx * trapezoidal sum *)
+  (* Largest absolute value; NaN if any cell is NaN. *)
   val maxAbs1d : real array -> real
   val maxAbs2d : Matrix.t -> real
 
   (* ---------- asset rendering ---------- *)
   (* ASCII heatmap of a 2-D field: each cell mapped to one of ten glyphs by its
-     value relative to the field's min/max. Rows separated by newlines. *)
+     value relative to the min/max of the finite cells, or to '?' if it is NaN or
+     infinite. Rows separated by newlines. *)
   val heatmap : Matrix.t -> string
 end
